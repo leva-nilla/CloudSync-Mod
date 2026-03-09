@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="cloudsync"
+version="1.0.0"
+displayName="Cloud World Sync"
+authors="leva"
+description='''
+クラウドストレージを経由して、ワールドデータの自動アップロード・ダウンロード・排他制御（ロック）を行うMODです。
+'''
+
+[[dependencies.cloudsync]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.cloudsync]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="BOTH"
