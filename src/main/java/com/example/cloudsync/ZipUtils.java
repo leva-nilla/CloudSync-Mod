@@ -3,82 +3,85 @@ package com.example.cloudsync;
 import java.io.*;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Enumeration;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.*;
 
 public class ZipUtils {
+    public static float unzipProgress = 0.0f;
+    public static float zipProgress = 0.0f;
+    public static String currentStatus = "";
 
-
-
-    // フォルダをZip圧縮する
     public static void zip(Path sourceDirPath, Path zipFilePath) throws IOException {
-        if (!Files.exists(sourceDirPath)) {
-            System.out.println("CloudSync: ローカルにワールドが存在しないため、アップロードをスキップします。");
-            return;
-        }
+        if (!Files.exists(sourceDirPath)) return;
+        zipProgress = 0.01f;
+
+        AtomicLong totalFiles = new AtomicLong(0);
+        Files.walkFileTree(sourceDirPath, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                totalFiles.incrementAndGet();
+                return FileVisitResult.CONTINUE;
+            }
+        });
+
+        // ★修正：変数を final にし、0 での割り算を防止
+        final long total = totalFiles.get() <= 0 ? 1 : totalFiles.get();
 
         Files.deleteIfExists(zipFilePath);
-        if (zipFilePath.getParent() != null && !Files.exists(zipFilePath.getParent())) {
-            Files.createDirectories(zipFilePath.getParent());
-        }
+        if (zipFilePath.getParent() != null) Files.createDirectories(zipFilePath.getParent());
 
         try (ZipOutputStream zs = new ZipOutputStream(Files.newOutputStream(zipFilePath))) {
-            if (!Files.exists(sourceDirPath)) return; // ワールドが存在しない場合はスキップ
+            zs.setLevel(Deflater.BEST_SPEED);
 
-            Files.walkFileTree(sourceDirPath, new SimpleFileVisitor<Path>() {
+            AtomicLong processed = new AtomicLong(0);
+            Files.walkFileTree(sourceDirPath, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                    // ★追加：マイクラが使用中のロックファイルはエラーになるためスキップ
-                    if (file.getFileName().toString().equals("session.lock")) {
-                        return FileVisitResult.CONTINUE;
-                    }
+                    if (file.getFileName().toString().equals("session.lock")) return FileVisitResult.CONTINUE;
 
-                    zs.putNextEntry(new ZipEntry(sourceDirPath.relativize(file).toString().replace("\\", "/")));
+                    String entryName = sourceDirPath.relativize(file).toString().replace("\\", "/");
+                    currentStatus = file.getFileName().toString();
+
+                    zs.putNextEntry(new ZipEntry(entryName));
                     Files.copy(file, zs);
                     zs.closeEntry();
+
+                    // ★修正：finalな total を使用
+                    zipProgress = (float) processed.incrementAndGet() / total;
                     return FileVisitResult.CONTINUE;
                 }
             });
         }
+        zipProgress = 1.0f;
+        currentStatus = "Sync Complete!";
     }
 
-    // Zipファイルを解凍して上書きする
-    public static void unzip(Path zipFilePath, Path targetDirPath) throws IOException {
-        // 解凍前に古いワールドデータを完全に削除（ゴミを残さないため）
-        if (Files.exists(targetDirPath)) {
-            deleteDirectory(targetDirPath);
-        }
-        Files.createDirectories(targetDirPath);
+    public static void unzip(Path zipFilePath, Path destDirPath) throws IOException {
+        if (!Files.exists(zipFilePath)) return;
+        unzipProgress = 0.01f;
 
-        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zipFilePath))) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                Path newPath = targetDirPath.resolve(entry.getName());
+        try (ZipFile zipFile = new ZipFile(zipFilePath.toFile())) {
+            final int total = zipFile.size() <= 0 ? 1 : zipFile.size();
+            int processed = 0;
+
+            Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                Path entryPath = destDirPath.resolve(entry.getName());
+                currentStatus = entry.getName();
+
                 if (entry.isDirectory()) {
-                    Files.createDirectories(newPath);
+                    Files.createDirectories(entryPath);
                 } else {
-                    if (newPath.getParent() != null) {
-                        Files.createDirectories(newPath.getParent());
+                    Files.createDirectories(entryPath.getParent());
+                    try (InputStream is = zipFile.getInputStream(entry)) {
+                        Files.copy(is, entryPath, StandardCopyOption.REPLACE_EXISTING);
                     }
-                    Files.copy(zis, newPath, StandardCopyOption.REPLACE_EXISTING);
                 }
-                zis.closeEntry();
+                unzipProgress = (float) ++processed / total;
             }
         }
-    }
-
-    // フォルダ内を再帰的に削除するメソッド
-    private static void deleteDirectory(Path path) throws IOException {
-        Files.walkFileTree(path, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                Files.delete(file);
-                return FileVisitResult.CONTINUE;
-            }
-            @Override
-            public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
-                Files.delete(dir);
-                return FileVisitResult.CONTINUE;
-            }
-        });
+        unzipProgress = 1.0f;
     }
 }
